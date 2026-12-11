@@ -8,6 +8,7 @@
 namespace Aurora\System;
 
 use Aurora\System\Models\AuthToken;
+use Illuminate\Database\Capsule\Manager as Capsule;
 
 /**
  * @license https://www.gnu.org/licenses/agpl-3.0.html AGPL-3.0
@@ -20,6 +21,7 @@ class UserSession
 {
     public const TOKEN_VERSION = '4.0';
     private const SETUP_SESSION_KEY = 'SuperAdminSetupSession';
+    private const ADMIN_SESSION_TABLE = 'core_superadmin_sessions';
 
     public static $aTokensCache = [];
 
@@ -30,7 +32,13 @@ class UserSession
 
     private static function adminSessions()
     {
-        return \Illuminate\Database\Capsule\Manager::table('core_superadmin_sessions');
+        return Capsule::table(self::ADMIN_SESSION_TABLE);
+    }
+
+    private static function hasAdminSessionTable()
+    {
+        // Let connection and SQL errors propagate. Only setup and pending migrations use PHP sessions.
+        return Api::GetSettings()->DBName !== '' && Capsule::schema()->hasTable(self::ADMIN_SESSION_TABLE);
     }
 
     private function createAdminSession(array &$data)
@@ -40,8 +48,7 @@ class UserSession
         $data['@expire'] = time() + max(1, $days) * 86400;
         $data['@session'] = bin2hex(random_bytes(32));
         $hash = hash('sha256', $data['@session']);
-        if ($settings->DBName === '') {
-            // The setup UI needs a session to configure the database and run migrations.
+        if (!self::hasAdminSessionTable()) {
             $data['@setup'] = true;
             Session::Set(self::SETUP_SESSION_KEY, $hash);
             return;
@@ -59,7 +66,21 @@ class UserSession
         }
         $hash = hash('sha256', $data['@session']);
         if (!empty($data['@setup'])) {
-            return hash_equals($hash, Session::get(self::SETUP_SESSION_KEY, ''));
+            // Keep the PHP session locked until the handover is complete.
+            Session::Start();
+            $ownsSetupSession = hash_equals($hash, Session::get(self::SETUP_SESSION_KEY, ''));
+            if (!self::hasAdminSessionTable()) {
+                return $ownsSetupSession;
+            }
+            if ($ownsSetupSession) {
+                // A retry may find an existing row. Never extend its original deadline.
+                self::adminSessions()->upsert(
+                    ['SessionHash' => $hash, 'ExpiresAt' => $data['@expire']],
+                    ['SessionHash'],
+                    ['SessionHash']
+                );
+                Session::clear(self::SETUP_SESSION_KEY);
+            }
         }
         return self::adminSessions()->where('SessionHash', $hash)->where('ExpiresAt', '>', time())->exists();
     }
@@ -234,10 +255,14 @@ class UserSession
         if (self::isSuperAdminToken($data)) {
             if (is_string($data['@session'] ?? null)) {
                 $hash = hash('sha256', $data['@session']);
-                if (empty($data['@setup'])) {
+                if (!empty($data['@setup'])) {
+                    Session::Start();
+                    if (hash_equals($hash, Session::get(self::SETUP_SESSION_KEY, ''))) {
+                        Session::clear(self::SETUP_SESSION_KEY);
+                    }
+                }
+                if (empty($data['@setup']) || self::hasAdminSessionTable()) {
                     self::adminSessions()->where('SessionHash', $hash)->delete();
-                } elseif (hash_equals($hash, Session::get(self::SETUP_SESSION_KEY, ''))) {
-                    Session::clear(self::SETUP_SESSION_KEY);
                 }
             }
         } elseif (\Aurora\Api::GetSettings()->GetValue('StoreAuthTokenInDB', false)) {

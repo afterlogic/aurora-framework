@@ -3,10 +3,12 @@
 ## Superadmin sessions
 
 Each superadmin login creates a separate row in `core_superadmin_sessions` with
-a session identifier hash and an expiration time. Apply the database migration
-before serving the upgraded application (CLI: `php system/bin/console migrate --no-interaction`).
-On initial setup with an empty database name, the setup browser uses a PHP session
-to configure the database and create the tables.
+a session identifier hash and an expiration time. During initial setup or an
+upgrade where the table is still missing, sign in through the admin panel and
+run the database update in the same browser. Keep the PHP session cookie until
+the first authenticated request after the table is created. That request moves
+the session into the database, preserving the token and its original expiration.
+Database connection and query errors do not enable temporary sign-in.
 
 `SuperAdminAuthTokenExpirationLifetimeDays` sets an absolute lifetime for new
 superadmin sessions (default and minimum 1 day). Logout revokes the current session.
