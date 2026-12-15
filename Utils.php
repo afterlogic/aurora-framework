@@ -1995,7 +1995,7 @@ class Utils
                 }
 
                 echo '<html><head></head><body>' .
-                    \MailSo\Base\HtmlUtils::ClearHtmlSimple(self::ConvertCssToInlineStyles($sHtml), true) .
+                    self::DisableHtmlForms(\MailSo\Base\HtmlUtils::ClearHtmlSimple(self::ConvertCssToInlineStyles($sHtml), true)) .
                     '</body></html>';
             }
         } else {
@@ -2005,6 +2005,50 @@ class Utils
                 \MailSo\Base\Utils::FpassthruWithTimeLimitReset($rResource);
             }
         }
+    }
+
+    public static function DisableHtmlForms(string $sHtml): string
+    {
+        if (!\preg_match('/<(?:form|input|button|select|textarea)\b|\b(?:action|formaction|form)\s*=/i', $sHtml)) {
+            return $sHtml;
+        }
+
+        $oDom = \MailSo\Base\HtmlUtils::GetDomFromText(\MailSo\Base\HtmlUtils::ProtectInlineTags($sHtml));
+        if (!$oDom instanceof \DOMDocument) {
+            return '';
+        }
+
+        $oXPath = new \DOMXPath($oDom);
+        foreach ($oXPath->query('//@action | //@formaction | //@form') as $oAttribute) {
+            $oAttribute->ownerElement->removeAttributeNode($oAttribute);
+        }
+
+        foreach ($oXPath->query('//form') as $oForm) {
+            $oBlock = $oDom->createElement('div');
+            foreach (['style', 'title', 'dir', 'lang', 'align'] as $sAttribute) {
+                if ($oForm->hasAttribute($sAttribute)) {
+                    $oBlock->setAttribute($sAttribute, $oForm->getAttribute($sAttribute));
+                }
+            }
+            while ($oForm->firstChild) {
+                $oBlock->appendChild($oForm->firstChild);
+            }
+            $oForm->parentNode->replaceChild($oBlock, $oForm);
+        }
+
+        foreach ($oXPath->query('//input | //button | //select | //textarea') as $oControl) {
+            $oControl->setAttribute('disabled', 'disabled');
+        }
+
+        $oBody = $oDom->getElementsByTagName('body')->item(0);
+        if (!$oBody) {
+            return '';
+        }
+
+        return \MailSo\Base\HtmlUtils::ProtectInlineTags(
+            \MailSo\Base\HtmlUtils::ExtractBodyContent($oDom->saveHTML($oBody)),
+            true
+        );
     }
 
     public static function GetClientFileResponse($sModule, $iUserId, $sFileName, $sTempName, $iSize)
