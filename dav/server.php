@@ -29,4 +29,6 @@ if (Str::endsWith($sRequestUri, basename($_SERVER['SCRIPT_FILENAME']))) {
     exit;
 }
 
-\Afterlogic\DAV\Server::getInstance()->exec();
+$oServer = \Afterlogic\DAV\Server::getInstance();
+\Aurora\System\DavRequestGuard::register($oServer);
+$oServer->exec();
