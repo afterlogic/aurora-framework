@@ -1946,25 +1946,22 @@ class Utils
      * @param string $sContentType
      * @param string $sFileName
      *
-     * @return void
+     * @return string The content type sent to the browser.
      */
     public static function OutputFileHeaders($bDownload, $sContentType, $sFileName)
     {
-        if ($bDownload) {
-            \header('Content-Type: ' . $sContentType, true);
-        } else {
-            $aParts = \explode('/', $sContentType, 2);
-            if (\in_array(\strtolower($aParts[0]), array('image', 'video', 'audio')) ||
-                \in_array(\strtolower($sContentType), array('application/pdf', 'application/x-pdf', 'text/html'))) {
-                \header('Content-Type: ' . $sContentType, true);
-            } elseif (\strtolower($sContentType) === 'application/octet-stream') {
+        if (!$bDownload) {
+            $sNormalizedType = \strtolower($sContentType);
+            $aParts = \explode('/', $sNormalizedType, 2);
+            if ($sNormalizedType === 'application/octet-stream') {
                 $sContentType = \MailSo\Base\Utils::MimeContentType($sFileName);
-                \header('Content-Type: ' . $sContentType, true);
-            } else {
-                \header('Content-Type: text/plain', true);
+            } elseif (!\in_array($aParts[0], array('image', 'video', 'audio'), true) &&
+                !\in_array($sNormalizedType, array('application/pdf', 'application/x-pdf', 'text/html'), true)) {
+                $sContentType = 'text/plain';
             }
         }
 
+        \header('Content-Type: ' . $sContentType, true);
         Managers\Response::OutputActiveContentHeaders($sContentType);
 
         \header('Content-Disposition: ' . ($bDownload ? 'attachment' : 'inline') . '; ' .
@@ -1972,13 +1969,15 @@ class Utils
 
         \header('Accept-Ranges: none', true);
         \header('Content-Transfer-Encoding: binary');
+
+        return $sContentType;
     }
 
     public static function OutputFileResource($iUserId, $sContentType, $sFileName, $rResource, $bThumbnail, $bDownload)
     {
-        self::OutputFileHeaders($bDownload, $sContentType, $sFileName);
+        $sResponseContentType = self::OutputFileHeaders($bDownload, $sContentType, $sFileName);
 
-        if (!$bDownload && 'text/html' === $sContentType) {
+        if (!$bDownload && \strtolower($sResponseContentType) === 'text/html') {
             $sHtml = \stream_get_contents($rResource);
             if ($sHtml) {
                 $sCharset = '';
